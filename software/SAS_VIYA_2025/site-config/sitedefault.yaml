@@ -1,0 +1,39 @@
+---
+config:
+  application:
+    sas.identities.providers.ldap.connection:
+      host: ldap-svc
+      password: Password123
+      port: 389
+      url: ldap://${sas.identities.providers.ldap.connection.host}:${sas.identities.providers.ldap.connection.port}
+      userDN: cn=admin,dc=example,dc=com
+    sas.identities.providers.ldap.group:
+      baseDN: ou=groups,dc=example,dc=com
+      accountId: cn
+      member: uniqueMember
+      memberOf: memberOf
+      objectClass: groupOfUniqueNames
+      objectFilter: (objectClass=groupOfUniqueNames)
+      searchFilter: cn={0}
+    sas.identities.providers.ldap.user:
+      baseDN: ou=people,dc=example,dc=com
+      accountId: uid
+      memberOf: memberOf
+      objectClass: inetOrgPerson
+      objectFilter: (objectClass=inetOrgPerson)
+      searchFilter: uid={0}
+    sas.logon.initial.password: Password123
+config/configuration/sas.configuration/custom/enhancedSiteDefaultsEnabled: true
+config/SASStudio/sas.studio/showServerFiles: true
+config/SASStudio/sas.studio/fileNavigationRoot: CUSTOM
+config/SASStudio/sas.studio/fileNavigationCustomRootPath: /mnt
+config/identities/sas.identities/administrator: viya_admin
+config/identities/sas.identities/identifier.homeDirectoryPrefix: /mnt/homes
+config/identities/sas.identities/identifier.generateGids: false
+config/identities/sas.identities/identifier.generateUids: false
+config/SASLogon/sas.logon.jwt/policy.accessTokenValiditySeconds: 36000
+config/SASLogon/sas.logon.jwt/policy.global.accessTokenValiditySeconds: 36000
+config/launcher/sas.launcher.default/memory.limit: 8G
+config/launcher/sas.launcher.max/memory.limit: 9G
+config/launcher/sas.launcher.default/cpu.limit: 2000m
+config/launcher/sas.launcher.max/cpu.limit: 2500m

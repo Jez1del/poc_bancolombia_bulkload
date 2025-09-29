@@ -1,0 +1,11 @@
+apiVersion: orchestration.sas.com/v1
+kind: Cadence
+metadata:
+  creationTimestamp: null
+  name: cadence
+spec:
+  displayName: Stable 2025.06
+  name: stable
+  release: "20250620.1750452368350"
+  version: "2025.06"
+

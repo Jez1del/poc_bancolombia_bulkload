@@ -1,0 +1,77 @@
+namespace: pocviyans 
+resources:
+- sas-bases/base
+- sas-bases/overlays/network/networking.k8s.io 
+- site-config/security/openssl-generated-ingress-certificate.yaml 
+- sas-bases/overlays/cas-server
+- sas-bases/overlays/crunchydata/postgres-operator
+- sas-bases/overlays/postgres/platform-postgres
+- site-config/openldap/openldap-deployment.yaml
+# If your deployment contains SAS Viya Programming, comment out the next line
+- sas-bases/overlays/internal-elasticsearch
+- sas-bases/overlays/update-checker
+- sas-bases/overlays/cas-server/auto-resources
+- site-config/data-access/sasdata.yaml
+- site-config/data-access/nfsdata.yaml
+- site-config/kerberos/sas-servers
+- site-config/kerberos/cas-server
+configurations:
+- sas-bases/overlays/required/kustomizeconfig.yaml
+transformers:
+# If your deployment does not support privileged containers or if your deployment
+# contains SAS Viya Programming, comment out the next line
+- sas-bases/overlays/internal-elasticsearch/sysctl-transformer.yaml
+- site-config/cas-server/cas-enable-host.yaml
+- sas-bases/overlays/kerberos/sas-servers/sas-kerberos-job-tls.yaml
+- sas-bases/overlays/kerberos/sas-servers/sas-kerberos-deployment-tls.yaml
+- sas-bases/overlays/kerberos/sas-servers/cas-kerberos-tls-transformer.yaml
+- sas-bases/overlays/required/transformers.yaml
+- sas-bases/overlays/cas-server/auto-resources/remove-resources.yaml 
+- sas-bases/overlays/data-access/data-env.yaml
+#- sas-bases/overlays/kerberos/sssd/add-sssd-container-transformer.yaml
+# If your deployment contains SAS Viya Programming, comment out the next line
+- sas-bases/overlays/internal-elasticsearch/internal-elasticsearch-transformer.yaml
+- sas-bases/overlays/sas-workload-orchestrator/enable-disable/sas-workload-orchestrator-disable-patch-transformer.yaml
+# Mount information
+# - site-config/{{ DIRECTORY-PATH }}/cas-add-host-mount.yaml
+- site-config/data-access/data-mounts-cas.yaml
+- site-config/data-access/data-mounts-deployment.yaml
+- site-config/data-access/data-mounts-job.yaml
+generators:
+- site-config/security/customer-ca.yaml
+- site-config/generators/openldap-bootstrap-config.yaml
+# user defined generators
+components:
+- sas-bases/components/crunchydata/internal-platform-postgres 
+- sas-bases/components/security/core/base/full-stack-tls 
+- sas-bases/components/security/network/networking.k8s.io/ingress/nginx.ingress.kubernetes.io/full-stack-tls 
+patches:
+- path: site-config/storageclass.yaml 
+  target:
+    kind: PersistentVolumeClaim
+    annotationSelector: sas.com/component-name in (sas-backup-job,sas-data-quality-services,sas-commonfiles,sas-cas-operator,sas-pyconfig,sas-risk-cirrus-search,sas-risk-modeling-core,sas-event-stream-processing-studio-app)
+# License information
+secretGenerator:
+- name: sas-license
+  type: sas.com/license
+  behavior: merge
+  files:
+  - SAS_LICENSE=license.jwt
+- name: sas-consul-config
+  behavior: merge
+  files:
+  - SITEDEFAULT_CONF=site-config/sitedefault.yaml 
+configMapGenerator:
+- name: ingress-input
+  behavior: merge
+  literals:
+  - INGRESS_HOST=sasviyapoc-dev.apps.ambientesbc.com    
+- name: sas-shared-config
+  behavior: merge
+  literals:
+    - SAS_SERVICES_URL=https://sasviyapoc-dev.apps.ambientesbc.com:443
+  # - SAS_URL_EXTERNAL_VIYA={{ EXTERNAL-PROXY-URL }}
+- name: sas-access-config
+  behavior: merge
+  envs:
+    - site-config/data-access/sas-access.properties

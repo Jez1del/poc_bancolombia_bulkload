@@ -1,0 +1,19 @@
+apiVersion: builtin
+kind: PatchTransformer
+metadata:
+  name: data-mounts-deployment
+patch: |-
+  - op: add
+    path: /spec/template/spec/containers/0/volumeMounts/-
+    value:
+      name: nfsdata
+      mountPath: "/nfsdata"
+  - op: add
+    path: /spec/template/spec/volumes/-
+    value:
+     name: nfsdata
+     persistentVolumeClaim:
+       claimName: pvc-nfs-data
+target:
+  kind: Deployment
+  annotationSelector: sas.com/sas-access-config=true

@@ -1,0 +1,330 @@
+# Copyright © 2020-2025, SAS Institute Inc., Cary, NC, USA. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+V4_CFG_TLS_MODE: full-stack # other valid values are front-door, ingress-only, and disabled
+V4_CFG_RWX_FILESTORE_PATH: /export
+V4_CFG_INGRESS_TYPE: ingress
+V4_CFG_INGRESS_MODE: public
+V4_CFG_MANAGE_STORAGE: true
+V4_CFG_AWS_LB_SUBNETS: ""
+STORAGE_TYPE_BACKEND: ""
+
+## Cert-manager
+CERT_MANAGER_NAME: cert-manager
+CERT_MANAGER_NAMESPACE: cert-manager
+CERT_MANAGER_CHART_NAME: cert-manager
+CERT_MANAGER_CHART_URL: https://charts.jetstack.io/
+CERT_MANAGER_CHART_VERSION: 1.16.2
+CERT_MANAGER_CONFIG:
+  crds:
+    enabled: true
+  extraArgs:
+    - --enable-certificate-owner-ref=true
+
+## Metrics-server
+METRICS_SERVER_ENABLED: true
+METRICS_SERVER_NAME: metrics-server
+METRICS_SERVER_CHART_NAME: metrics-server
+METRICS_SERVER_CHART_URL: https://kubernetes-sigs.github.io/metrics-server/
+METRICS_SERVER_CHART_VERSION: 3.12.2
+METRICS_SERVER_CONFIG:
+  apiService:
+    create: true
+
+## Ingress-nginx - Defaults
+ingressVersions:
+  k8sMinorVersion:
+    value: 28
+    api:
+      chartVersion: 4.12.1
+      chartVersionMin: 4.0.17
+
+## Ingress-nginx - Ingress
+##
+## NOTE: Links on adding extra configuration options and on hardening ingress-nginx
+##
+## ConfigMaps      - https://github.com/kubernetes/ingress-nginx/blob/main/docs/user-guide/nginx-configuration/configmap.md
+## Hardening Guide - https://github.com/kubernetes/ingress-nginx/blob/main/docs/deploy/hardening-guide.md
+##
+INGRESS_NGINX_NAME: ingress-nginx
+INGRESS_NGINX_NAMESPACE: ingress-nginx
+INGRESS_NGINX_CHART_NAME: ingress-nginx
+INGRESS_NGINX_CHART_URL: https://kubernetes.github.io/ingress-nginx
+INGRESS_NGINX_CHART_VERSION: ""
+INGRESS_NGINX_CONFIG:
+  controller:
+    service:
+      externalTrafficPolicy: Local
+      sessionAffinity: None
+      loadBalancerSourceRanges: "{{ LOADBALANCER_SOURCE_RANGES | default(['0.0.0.0/0'], -1) }}"
+      annotations:
+    config:
+      use-forwarded-headers: "false"
+      hsts-max-age: "63072000"
+      hide-headers: Server,X-Powered-By
+    tcp: {}
+    udp: {}
+    lifecycle:
+      preStop:
+        exec:
+          command: [/bin/sh, -c, sleep 5; /usr/local/nginx/sbin/nginx -c /etc/nginx/nginx.conf -s quit; while pgrep -x nginx; do sleep 1; done]
+    terminationGracePeriodSeconds: 600
+
+# Add annotation to include Azure load-balancer health probe request path
+INGRESS_NGINX_AZURE_LB_HEALTH_PROBE_CONFIG:
+  controller:
+    service:
+      annotations:
+        service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path: /healthz
+
+# Update default load-balancer for AWS to be NLB
+INGRESS_NGINX_AWS_NLB_CONFIG:
+  controller:
+    service:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-type: nlb
+
+# Update LB for AWS, specify subnets to allocate internal IPs from
+INGRESS_NGINX_AWS_LB_SUBNETS:
+  controller:
+    service:
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-subnets: "{{ V4_CFG_AWS_LB_SUBNETS }}"
+
+# Ingress-nginx - CVE-2021-25742 Mitigation
+INGRESS_NGINX_CVE_2021_25742_PATCH:
+  controller:
+    config:
+      allow-snippet-annotations: "true"
+      large-client-header-buffers: 4 32k
+      annotation-value-word-blocklist: load_module,lua_package,_by_lua,location,root,proxy_pass,serviceaccount,{,},\
+
+# Ingress-nginx - Required for <= 2024.11 with v1.12+
+INGRESS_NGINX_STRICT_VALIDATE_PATH_TYPE:
+  controller:
+    config:
+      strict-validate-path-type: "false"
+
+# Ingress-nginx - Required for ingress-nginx v1.12+
+INGRESS_NGINX_ANNOTATIONS_RISK_LEVEL:
+  controller:
+    config:
+      annotations-risk-level: "Critical"
+
+## Csi-driver-provisioner
+CSI_DRIVER_NFS_NAME: csi-driver-nfs-sas
+CSI_DRIVER_NFS_NAMESPACE: kube-system
+CSI_DRIVER_NFS_CHART_NAME: csi-driver-nfs
+CSI_DRIVER_NFS_CHART_URL: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
+CSI_DRIVER_NFS_CHART_VERSION: 4.11.0
+CSI_DRIVER_NFS_CONFIG:
+  driver:
+    mountPermissions: "0777"
+  storageClass:
+    create: true
+    name: sas
+    annotations:
+    reclaimPolicy: Delete
+    volumeBindingMode: Immediate
+    parameters:
+      server: "{{ V4_CFG_RWX_FILESTORE_ENDPOINT }}"
+      share: "{{ '/ontap' if STORAGE_TYPE_BACKEND == 'ontap' else ('/pvs' if PROVIDER != 'azure' else (V4_CFG_RWX_FILESTORE_PATH | replace('/$', '') ~ '/pvs')) }}"
+      subDir: ${pvc.metadata.namespace}/${pvc.metadata.name}/${pv.metadata.name}
+      mountPermissions: "0777"
+    mountOptions:
+      - vers=4.1
+      - noatime
+      - nodiratime
+      - rsize=262144
+      - wsize=262144
+# EFS best practice NFS mount options for the aws provider
+CSI_DRIVER_NFS_EFS_CONFIG:
+  storageClass:
+    mountOptions:
+      - noresvport
+      - rsize=1048576
+      - wsize=1048576
+      - soft
+      - timeo=600
+      - retrans=2
+      - _netdev
+
+## pg-storage storage class config
+CSI_DRIVER_NFS_PG_NAME: csi-driver-nfs-pg-storage
+CSI_DRIVER_NFS_PG_NAMESPACE: nfs-client
+CSI_DRIVER_NFS_PG_CHART_NAME: csi-driver-nfs
+CSI_DRIVER_NFS_PG_CHART_URL: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
+CSI_DRIVER_NFS_PG_CHART_VERSION: 4.11.0
+CSI_DRIVER_NFS_PG_CONFIG:
+  driver:
+    mountPermissions: "0777"
+  storageClass:
+    reclaimPolicy: Retain
+    volumeBindingMode: Immediate
+    create: true
+    name: pg-storage
+    annotations:
+    parameters:
+      server: "{{ V4_CFG_RWX_FILESTORE_ENDPOINT }}"
+      share: "{{ '/ontap' if STORAGE_TYPE_BACKEND == 'ontap' else ('/pvs' if PROVIDER != 'azure' else (V4_CFG_RWX_FILESTORE_PATH | replace('/$', '') ~ '/pvs')) }}"
+      subDir: ${pvc.metadata.namespace}/${pvc.metadata.name}/${pv.metadata.name}
+      mountPermissions: "0777"
+    mountOptions:
+      - noatime
+      - nodiratime
+      - rsize=262144
+      - wsize=262144
+# EFS best practice NFS mount options for the aws provider
+CSI_DRIVER_NFS_PG_EFS_CONFIG:
+  storageClass:
+    mountOptions:
+      - noresvport
+      - rsize=1048576
+      - wsize=1048576
+      - soft
+      - timeo=600
+      - retrans=2
+      - _netdev
+
+## Contour - Ingress
+CONTOUR_NAME: contour
+CONTOUR_NAMESPACE: contour
+CONTOUR_CHART_NAME: contour
+CONTOUR_CHART_URL: https://charts.bitnami.com/bitnami
+CONTOUR_CHART_VERSION: 4.3.8
+CONTOUR_CONFIG:
+  envoy:
+    service:
+      loadBalancerSourceRanges: "{{ LOADBALANCER_SOURCE_RANGES | default(['0.0.0.0/0'], -1) }}"
+
+## Cluster Autoscaler
+CLUSTER_AUTOSCALER_ENABLED: true
+CLUSTER_AUTOSCALER_NAME: cluster-autoscaler
+CLUSTER_AUTOSCALER_NAMESPACE: kube-system
+CLUSTER_AUTOSCALER_CHART_NAME: cluster-autoscaler
+CLUSTER_AUTOSCALER_CHART_URL: https://kubernetes.github.io/autoscaler
+CLUSTER_AUTOSCALER_CHART_VERSION: 9.46.6
+CLUSTER_AUTOSCALER_ACCOUNT: null
+CLUSTER_AUTOSCALER_LOCATION: us-east-1
+CLUSTER_AUTOSCALER_CONFIG:
+  awsRegion: "{{ CLUSTER_AUTOSCALER_LOCATION }}"
+  autoDiscovery:
+    clusterName: "{{ CLUSTER_NAME }}"
+  rbac:
+    serviceAccount:
+      name: cluster-autoscaler
+      annotations:
+        eks.amazonaws.com/role-arn: "{{ CLUSTER_AUTOSCALER_ACCOUNT }}"
+
+## EBS CSI Driver
+EBS_CSI_DRIVER_ENABLED: true
+EBS_CSI_DRIVER_NAME: aws-ebs-csi-driver
+EBS_CSI_DRIVER_NAMESPACE: kube-system
+EBS_CSI_DRIVER_CHART_NAME: aws-ebs-csi-driver
+EBS_CSI_DRIVER_CHART_URL: https://kubernetes-sigs.github.io/aws-ebs-csi-driver
+EBS_CSI_DRIVER_CHART_VERSION: 2.38.1
+EBS_CSI_DRIVER_ACCOUNT: null
+EBS_CSI_DRIVER_LOCATION: us-east-1
+EBS_CSI_RABBITMQ_STORAGE_CLASS_NAME: io2-vol-mq
+EBS_CSI_RABBITMQ_STORAGE_CLASS_VOLUME_TYPE: io2
+EBS_CSI_RABBITMQ_STORAGE_CLASS_IOPSPERGB: 1250
+EBS_CSI_RABBITMQ_STORAGE_CLASS_THROUGHPUT: 400
+
+EBS_CSI_CRUNCHY_STORAGE_CLASS_NAME: io2-vol-pg
+EBS_CSI_CRUNCHY_STORAGE_CLASS_VOLUME_TYPE: io2
+EBS_CSI_CRUNCHY_STORAGE_CLASS_IOPSPERGB: 40
+EBS_CSI_CRUNCHY_STORAGE_CLASS_THROUGHPUT: 400
+EBS_CSI_CRUNCHY_STORAGE_CLASS_RECLAIM_POLICY: Delete
+
+EBS_CSI_DRIVER_CONFIG:
+  controller:
+    k8sTagClusterId: "{{ CLUSTER_NAME }}"
+    region: "{{ EBS_CSI_DRIVER_LOCATION }}"
+    serviceAccount:
+      create: true
+      name: ebs-csi-controller-sa
+      annotations:
+        eks.amazonaws.com/role-arn: "{{ EBS_CSI_DRIVER_ACCOUNT }}"
+  storageClasses:
+    - name: "{{ EBS_CSI_RABBITMQ_STORAGE_CLASS_NAME }}"
+      parameters:
+        type: "{{ EBS_CSI_RABBITMQ_STORAGE_CLASS_VOLUME_TYPE }}"
+        fstype: ext4
+        iopsPerGB: "{{ EBS_CSI_RABBITMQ_STORAGE_CLASS_IOPSPERGB | int }}"
+        throughput: "{{ EBS_CSI_RABBITMQ_STORAGE_CLASS_THROUGHPUT | int }}"
+      reclaimPolicy: Delete
+      volumeBindingMode: WaitForFirstConsumer
+      allowVolumeExpansion: true
+    - name: "{{ EBS_CSI_CRUNCHY_STORAGE_CLASS_NAME }}"
+      parameters:
+        type: "{{ EBS_CSI_CRUNCHY_STORAGE_CLASS_VOLUME_TYPE }}"
+        fstype: ext4
+        iopsPerGB: "{{ EBS_CSI_CRUNCHY_STORAGE_CLASS_IOPSPERGB | int }}"
+        throughput: "{{ EBS_CSI_CRUNCHY_STORAGE_CLASS_THROUGHPUT | int }}"
+      reclaimPolicy: "{{ EBS_CSI_CRUNCHY_STORAGE_CLASS_RECLAIM_POLICY }}"
+      volumeBindingMode: WaitForFirstConsumer
+      allowVolumeExpansion: true
+
+private_ingress:
+  aws:
+    controller:
+      service:
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-internal: "true"
+          service.beta.kubernetes.io/aws-load-balancer-type: nlb
+  azure:
+    controller:
+      service:
+        annotations:
+          service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+  gcp:
+    controller:
+      service:
+        annotations:
+          networking.gke.io/load-balancer-type: Internal
+
+## NIST Features
+V4_CFG_NIST_FEATURES_ENABLED: false
+
+## Azure StorageClass config
+CREATE_AZURE_RABBITMQ_STORAGE_CLASS: true
+AZURE_RABBITMQ_STORAGE_CLASS_NAME: managed-csi-premium-v2-mq
+AZURE_RABBITMQ_STORAGE_CLASS_SKU_NAME: PremiumV2_LRS
+AZURE_RABBITMQ_STORAGE_CLASS_DISKIOPS: 3000
+AZURE_RABBITMQ_STORAGE_CLASS_THROUGHPUT: 400
+AZURE_RABBITMQ_STORAGE_CLASS:
+  allowVolumeExpansion: true
+  apiVersion: storage.k8s.io/v1
+  kind: StorageClass
+  metadata:
+    name: "{{ AZURE_RABBITMQ_STORAGE_CLASS_NAME }}"
+  parameters:
+    skuname: "{{ AZURE_RABBITMQ_STORAGE_CLASS_SKU_NAME }}"
+    fstype: ext4
+    DiskIOPSReadWrite: "{{ AZURE_RABBITMQ_STORAGE_CLASS_DISKIOPS | int }}"
+    DiskMBpsReadWrite: "{{ AZURE_RABBITMQ_STORAGE_CLASS_THROUGHPUT | int }}"
+  provisioner: disk.csi.azure.com
+  reclaimPolicy: Delete
+  volumeBindingMode: WaitForFirstConsumer
+
+CREATE_AZURE_CRUNCHY_STORAGE_CLASS: true
+AZURE_CRUNCHY_STORAGE_CLASS_NAME: managed-csi-premium-v2-pg
+AZURE_CRUNCHY_STORAGE_CLASS_SKU_NAME: PremiumV2_LRS
+AZURE_CRUNCHY_STORAGE_CLASS_DISKIOPS: 5000
+AZURE_CRUNCHY_STORAGE_CLASS_THROUGHPUT: 400
+AZURE_CRUNCHY_STORAGE_CLASS_RECLAIM_POLICY: Delete
+AZURE_CRUNCHY_STORAGE_CLASS:
+  allowVolumeExpansion: true
+  apiVersion: storage.k8s.io/v1
+  kind: StorageClass
+  metadata:
+    name: "{{ AZURE_CRUNCHY_STORAGE_CLASS_NAME }}"
+  parameters:
+    skuname: "{{ AZURE_CRUNCHY_STORAGE_CLASS_SKU_NAME }}"
+    fstype: ext4
+    DiskIOPSReadWrite: "{{ AZURE_CRUNCHY_STORAGE_CLASS_DISKIOPS | int }}"
+    DiskMBpsReadWrite: "{{ AZURE_CRUNCHY_STORAGE_CLASS_THROUGHPUT | int }}"
+  provisioner: disk.csi.azure.com
+  reclaimPolicy: "{{ AZURE_CRUNCHY_STORAGE_CLASS_RECLAIM_POLICY }}"
+  volumeBindingMode: WaitForFirstConsumer

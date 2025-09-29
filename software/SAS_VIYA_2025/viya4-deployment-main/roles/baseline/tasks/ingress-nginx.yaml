@@ -1,0 +1,135 @@
+# Copyright © 2020-2024, SAS Institute Inc., Cary, NC, USA. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+- name: Update INGRESS_NGINX_CONFIG to add private_ingress
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(private_ingress[PROVIDER], recursive=True) }}"
+  when:
+    - V4_CFG_INGRESS_MODE == "private"
+    - PROVIDER in private_ingress
+  tags:
+    - install
+    - update
+
+- name: Set the default INGRESS_NGINX_CHART_VERSION if not specified
+  when:
+    - INGRESS_NGINX_CHART_VERSION|length == 0
+  tags:
+    - install
+    - update
+  block:
+    - name: Retrieve K8s cluster information
+      kubernetes.core.k8s_cluster_info:
+        kubeconfig: "{{ KUBECONFIG }}"
+      register: cluster_info
+    - name: Set the default INGRESS_NGINX_CHART_VERSION based on K8s server minor version
+      set_fact:
+        INGRESS_NGINX_CHART_VERSION: "{{ ingressVersions.k8sMinorVersion.api.chartVersion if cluster_info.version.server.kubernetes.minor is version(ingressVersions.k8sMinorVersion.value,
+          'ge') else '' }}"
+    - name: Output INGRESS_NGINX_CHART_VERSION
+      debug:
+        msg: "{{ INGRESS_NGINX_CHART_VERSION }}"
+    - name: Fail when INGRESS_NGINX_CHART_VERSION not set
+      fail:
+        msg: "INGRESS_NGINX_CHART_VERSION isn't set when K8s version is < 1.{{ ingressVersions.k8sMinorVersion.value }}."
+      when:
+        - cluster_info.version.server.kubernetes.minor is version(ingressVersions.k8sMinorVersion.value, 'lt')
+        - INGRESS_NGINX_CHART_VERSION == ""
+
+- name: Update INGRESS_NGINX_CONFIG to use NLB for AWS
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_AWS_NLB_CONFIG, recursive=True) }}"
+  when:
+    - PROVIDER == "aws"
+  tags:
+    - install
+    - update
+
+- name: Update INGRESS_NGINX_CONFIG annotations to include INGRESS_NGINX_AWS_LB_SUBNETS
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_AWS_LB_SUBNETS, recursive=True) }}"
+  when:
+    - PROVIDER == "aws"
+    - V4_CFG_AWS_LB_SUBNETS|length != 0
+  tags:
+    - install
+    - update
+
+- name: Update INGRESS_NGINX_CONFIG to add Azure load-balancer health probe request path
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_AZURE_LB_HEALTH_PROBE_CONFIG, recursive=True) }}"
+  when:
+    - PROVIDER == "azure"
+  tags:
+    - install
+    - update
+
+- name: Apply Mitigation for CVE-2021-25742
+  tags:
+    - install
+    - update
+  block:
+    - name: Retrieve K8s cluster information
+      kubernetes.core.k8s_cluster_info:
+        kubeconfig: "{{ KUBECONFIG }}"
+      register: cluster_info
+    - name: Update INGRESS_NGINX_CONFIG
+      set_fact:
+        INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_CVE_2021_25742_PATCH, recursive=True) }}"
+      when:
+        - INGRESS_NGINX_CHART_VERSION is version(ingressVersions.k8sMinorVersion.api.chartVersionMin, ">=")
+
+- name: Disable strict_validate_path_type in INGRESS_NGINX_CONFIG
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_STRICT_VALIDATE_PATH_TYPE, recursive=True) }}"
+  when: (V4_CFG_CADENCE_VERSION is version('2024.11', "<=") and V4_CFG_CADENCE_NAME|lower != "fast") and INGRESS_NGINX_CHART_VERSION is version('4.12.0', ">=")
+  tags:
+    - install
+    - update
+
+- name: Add annotations_risk_level to INGRESS_NGINX_CONFIG
+  set_fact:
+    INGRESS_NGINX_CONFIG: "{{ INGRESS_NGINX_CONFIG | combine(INGRESS_NGINX_ANNOTATIONS_RISK_LEVEL, recursive=True) }}"
+  when: INGRESS_NGINX_CHART_VERSION is version('4.12.0', ">=")
+  tags:
+    - install
+    - update
+
+- name: Deploy ingress-nginx
+  kubernetes.core.helm:
+    name: "{{ INGRESS_NGINX_NAME }}"
+    namespace: "{{ INGRESS_NGINX_NAMESPACE }}"
+    chart_repo_url: "{{ INGRESS_NGINX_CHART_URL }}"
+    chart_ref: "{{ INGRESS_NGINX_CHART_NAME }}"
+    chart_version: "{{ INGRESS_NGINX_CHART_VERSION }}"
+    values: "{{ INGRESS_NGINX_CONFIG }}"
+    kubeconfig: "{{ KUBECONFIG }}"
+    create_namespace: true
+    wait: true
+  tags:
+    - install
+    - update
+
+- name: Remove ingress-nginx
+  kubernetes.core.helm:
+    name: "{{ INGRESS_NGINX_NAME }}"
+    namespace: "{{ INGRESS_NGINX_NAMESPACE }}"
+    kubeconfig: "{{ KUBECONFIG }}"
+    wait: true
+    values: "{{ INGRESS_NGINX_CONFIG }}"
+    state: absent
+  tags:
+    - uninstall
+
+- name: Remove {{ INGRESS_NGINX_NAMESPACE }} namespace
+  kubernetes.core.k8s:
+    api_version: v1
+    kind: Namespace
+    name: "{{ INGRESS_NGINX_NAMESPACE }}"
+    wait: true
+    wait_timeout: 600
+    state: absent
+    kubeconfig: "{{ KUBECONFIG }}"
+  tags:
+    - uninstall
